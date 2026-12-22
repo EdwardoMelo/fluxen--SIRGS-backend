@@ -200,9 +200,15 @@ export class ClienteRepository {
     });
   };
 
-  delete = async (id: number): Promise<void> => {
-    await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+  /** Deletes the client and returns the IDs of its equipment, which the database cascade removes. */
+  delete = async (id: number): Promise<number[]> => {
+    return prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+      const equipamentos = await tx.equipamento.findMany({
+        where: { id_cliente: id },
+        select: { id: true },
+      });
       await tx.cliente.delete({ where: { id } });
+      return equipamentos.map((equipamento) => equipamento.id);
     });
   };
 

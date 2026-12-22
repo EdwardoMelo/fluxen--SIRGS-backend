@@ -12,11 +12,63 @@ import {
 } from '../constants/equipamentoStatusConstants';
 import { hasEquipamentoPermission } from '../utils/equipamentoPermissionHelper';
 import { formatISOString, getElapsedMsSinceLogTimestamp } from '../utils/dateUtils';
+import { rabbitMQService } from './rabbitmqService';
+import { logError, logInfo, logWarn } from '../utils/logger';
 
 export class EquipamentoService {
+  static readonly LOGS_CLEANUP_BATCH_SIZE = 10000;
+
   private equipamentoRepository = new EquipamentoRepository();
   private equipamentoLogRepository = new EquipamentoLogRepository();
   private usuarioRepository = new UsuarioRepository();
+
+  /** Publishes cleanup after the equipment is already deleted. A publish failure is logged and does not fail the deletion. */
+  async enqueueEquipamentoLogsCleanup(equipamentoIds: number[]): Promise<void> {
+    if (equipamentoIds.length === 0) return;
+
+    try {
+      const published = await rabbitMQService.publishEquipamentoLogsCleanup({ equipamentoIds });
+      if (!published) {
+        throw new Error('RabbitMQ did not accept the cleanup message');
+      }
+    } catch (error) {
+      logError('Failed to enqueue equipment logs cleanup; logs remain for these equipment IDs', error, {
+        equipamentoIds,
+      });
+    }
+  }
+
+  async cleanupEquipamentoLogs(data: { equipamentoIds?: unknown }): Promise<void> {
+    if (!Array.isArray(data?.equipamentoIds)) {
+      throw new Error('Invalid equipamentoIds in equipment logs cleanup message');
+    }
+
+    for (const rawId of data.equipamentoIds) {
+      const equipamentoId = Number(rawId);
+      if (!Number.isInteger(equipamentoId) || equipamentoId <= 0) {
+        logWarn('Skipping invalid equipment ID in logs cleanup', { rawId });
+        continue;
+      }
+
+      const equipamento = await prisma.equipamento.findUnique({
+        where: { id: equipamentoId },
+        select: { id: true },
+      });
+      if (equipamento) {
+        logWarn('Skipping logs cleanup because the equipment still exists', { equipamentoId });
+        continue;
+      }
+
+      let total = 0;
+      let deleted: number;
+      do {
+        deleted = await prisma.$executeRaw`DELETE FROM equipamento_log_grupo WHERE id_equipamento = ${equipamentoId} LIMIT ${EquipamentoService.LOGS_CLEANUP_BATCH_SIZE}`;
+        total += deleted;
+      } while (deleted > 0);
+
+      logInfo('Equipment logs cleanup finished', { equipamentoId, deleted: total });
+    }
+  }
 
   async getEquipamentos(userId: number, filters: EquipmentFilters, tenantId: number): Promise<Equipamento[] | void[]> {
     const isAdmin = await this.usuarioRepository.isAdmin(userId);
@@ -74,6 +126,7 @@ export class EquipamentoService {
 
   async deleteEquipamento(id: number): Promise<void> {
     await this.equipamentoRepository.delete(id);
+    await this.enqueueEquipamentoLogsCleanup([id]);
   }
 
   async generateApiKey(equipamentoId: number): Promise<string> {

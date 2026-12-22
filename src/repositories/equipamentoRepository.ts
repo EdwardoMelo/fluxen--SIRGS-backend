@@ -225,9 +225,7 @@ export class EquipamentoRepository {
       await client.equipamento_metricas.deleteMany({
         where: { id_equipamento: id },
       });
-      await client.equipamento_log_grupo.deleteMany({
-        where: { id_equipamento: id },
-      });
+      // equipamento_log_grupo is cleaned in batches by the equipamento_logs_cleanup queue.
       await client.equipamento.delete({ where: { id } });
     };
 

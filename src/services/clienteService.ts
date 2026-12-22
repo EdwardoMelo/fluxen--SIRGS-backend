@@ -4,9 +4,11 @@ import { ClienteRepository } from '../repositories/clienteRepository';
 import { UsuarioRepository } from '../repositories/usuarioRepository';
 import { Cliente, CreateClientDTO } from '../types/Cliente';
 import { prisma } from '../database';
+import { EquipamentoService } from './equipamentoService';
 
 export class ClienteService {
   private clienteRepository = new ClienteRepository();
+  private equipamentoService = new EquipamentoService();
   private usuarioRepository = new UsuarioRepository()
 
   async getClientes(userId: number, filters: ClienteFilters, tenantId: number): Promise<Cliente[] | void[]> {
@@ -74,7 +76,8 @@ export class ClienteService {
   }
 
   async deleteCliente(id: number): Promise<void> {
-    await this.clienteRepository.delete(id);
+    const equipamentoIds = await this.clienteRepository.delete(id);
+    await this.equipamentoService.enqueueEquipamentoLogsCleanup(equipamentoIds);
   }
 }
 

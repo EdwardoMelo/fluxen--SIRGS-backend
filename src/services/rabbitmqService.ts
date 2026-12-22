@@ -25,6 +25,10 @@ class RabbitMQService {
     private readonly dashboardBundleExchangeName = 'dashboard_bundle_refresh_exchange';
     private readonly dashboardBundleRetryQueueName = 'dashboard_bundle_refresh_retry';
     private readonly dashboardBundleDeadLetterQueueName = 'dashboard_bundle_refresh_dlq';
+    private readonly logsCleanupQueueName = 'equipamento_logs_cleanup';
+    private readonly logsCleanupExchangeName = 'equipamento_logs_cleanup_exchange';
+    private readonly logsCleanupRetryQueueName = 'equipamento_logs_cleanup_retry';
+    private readonly logsCleanupDeadLetterQueueName = 'equipamento_logs_cleanup_dlq';
 
     async connect(): Promise<void> {
         try {
@@ -120,6 +124,32 @@ class RabbitMQService {
             await this.channel.bindQueue(this.dashboardBundleQueueName, this.dashboardBundleExchangeName, this.dashboardBundleQueueName);
             await this.channel.bindQueue(this.dashboardBundleRetryQueueName, this.dashboardBundleExchangeName, this.dashboardBundleRetryQueueName);
             await this.channel.bindQueue(this.dashboardBundleDeadLetterQueueName, this.dashboardBundleExchangeName, this.dashboardBundleDeadLetterQueueName);
+
+            // Cleanup jobs must not expire while waiting, so the main queue has no message TTL.
+            await this.channel.assertExchange(this.logsCleanupExchangeName, 'direct', {
+                durable: true
+            });
+            await this.channel.assertQueue(this.logsCleanupQueueName, {
+                durable: true,
+                arguments: {
+                    'x-dead-letter-exchange': this.logsCleanupExchangeName,
+                    'x-dead-letter-routing-key': this.logsCleanupDeadLetterQueueName
+                }
+            });
+            await this.channel.assertQueue(this.logsCleanupRetryQueueName, {
+                durable: true,
+                arguments: {
+                    'x-dead-letter-exchange': this.logsCleanupExchangeName,
+                    'x-dead-letter-routing-key': this.logsCleanupQueueName,
+                    'x-message-ttl': 60000
+                }
+            });
+            await this.channel.assertQueue(this.logsCleanupDeadLetterQueueName, {
+                durable: true
+            });
+            await this.channel.bindQueue(this.logsCleanupQueueName, this.logsCleanupExchangeName, this.logsCleanupQueueName);
+            await this.channel.bindQueue(this.logsCleanupRetryQueueName, this.logsCleanupExchangeName, this.logsCleanupRetryQueueName);
+            await this.channel.bindQueue(this.logsCleanupDeadLetterQueueName, this.logsCleanupExchangeName, this.logsCleanupDeadLetterQueueName);
 
         } catch (error) {
             logError('Failed to connect to RabbitMQ', error);
@@ -347,6 +377,70 @@ class RabbitMQService {
                 } else {
                     logError('Dashboard bundle refresh moved to DLQ after max retries', { retryCount });
                     this.channel?.nack(message, false, false);
+                }
+            }
+        }, {
+            noAck: false
+        });
+    }
+
+    async publishEquipamentoLogsCleanup(data: { equipamentoIds: number[] }): Promise<boolean> {
+        if (!this.isConnected()) {
+            await this.connect();
+        }
+
+        try {
+            const published = this.channel!.publish(
+                this.logsCleanupExchangeName,
+                this.logsCleanupQueueName,
+                Buffer.from(JSON.stringify(data)),
+                {
+                    persistent: true,
+                    timestamp: Date.now()
+                }
+            );
+            return published !== null && published !== undefined;
+        } catch (error) {
+            logError('Failed to publish equipment logs cleanup request', error);
+            throw error;
+        }
+    }
+
+    async consumeEquipamentoLogsCleanup(operation: (data: any) => Promise<void>): Promise<void> {
+        if (!this.connection) {
+            throw new Error('RabbitMQ connection not initialized');
+        }
+
+        // Separate channel so prefetch 1 does not change the prefetch of the other consumers.
+        const channel = await this.connection.createChannel();
+        await channel.prefetch(1);
+
+        await channel.consume(this.logsCleanupQueueName, async (message) => {
+            if (!message) return;
+
+            try {
+                const data = JSON.parse(message.content.toString());
+                await operation(data);
+                channel.ack(message);
+            } catch (error) {
+                logError('Failed to process equipment logs cleanup from queue', error);
+                const retryCount = message.properties.headers?.['x-retry-count'] || 0;
+                if (retryCount < 5) {
+                    channel.publish(
+                        this.logsCleanupExchangeName,
+                        this.logsCleanupRetryQueueName,
+                        message.content,
+                        {
+                            persistent: true,
+                            headers: {
+                                'x-retry-count': retryCount + 1
+                            }
+                        }
+                    );
+                    channel.ack(message);
+                } else {
+                    logError('Equipment logs cleanup moved to DLQ after max retries', { retryCount });
+                    channel.nack(message, false, false);
                 }
             }
         }, {

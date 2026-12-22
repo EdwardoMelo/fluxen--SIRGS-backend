@@ -6,8 +6,10 @@ import { emailService } from '../services/emailService';
 import { logError, logInfo } from '../utils/logger';
 import { toBrazilianTimezone } from '../utils/dateUtils';
 import { prisma } from '../database';
+import { EquipamentoService } from '../services/equipamentoService';
 
 const equipamentoLogService = new EquipamentoLogService();
+const equipamentoService = new EquipamentoService();
 const reportService = new ReportService();
 
 async function processLogs(data: any): Promise<void> {
@@ -122,6 +124,9 @@ async function startWorker() {
 
         await rabbitMQService.consumeReportRequests(processReportRequest);
         logInfo('logsWorker registered consumer for report_requests');
+
+        await rabbitMQService.consumeEquipamentoLogsCleanup((data) => equipamentoService.cleanupEquipamentoLogs(data));
+        logInfo('logsWorker registered consumer for equipamento_logs_cleanup');
 
         if (emailService.isConfigured()) {
             void emailService.initialize().catch((err) => {
