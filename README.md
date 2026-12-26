@@ -1,32 +1,43 @@
-# Development with Docker
+# Fluxen Backend
 
-This repository includes a development Dockerfile and a docker-compose configuration to run the Node.js backend together with MySQL (and phpMyAdmin).
+Express API for Fluxen equipment telemetry, users, and metrics.
 
-Quick start
+## Screenshot
 
-1. Copy or create a `.env` in the project root with any environment variables you need (example below).
-2. Start services:
+TODO: add a screenshot or API overview image if you want one on the repo page.
 
-```powershell
+## Features
+
+- User registration and login with JWT
+- Equipment, metrics, and equipment log records
+- Docker Compose setup with MySQL and phpMyAdmin
+
+## Tech Stack
+
+- Node.js, Express 4, TypeScript
+- Prisma 5 with MySQL
+- JWT, bcrypt
+- Docker Compose
+
+## Getting Started
+
+Local development:
+
+```bash
+npm install
+npm run dev
+```
+
+Docker:
+
+```bash
 docker-compose up --build
 ```
 
-This will:
-- Build the `app` image and run it with `npm run dev` (uses `tsx` watch).
-- Start a MySQL 8.0 container with database `sirgs_equipamentos`.
-- Start phpMyAdmin on port 8080 for convenience.
+Create a `.env` file with `PORT` and `DATABASE_URL`. The code also reads `JWT_SECRET`. The Compose file starts MySQL on the `db` service and the app on port 3000.
 
-Example `.env` (create in project root):
+Build with `npm run build`, then `npm start`.
 
-```
-# App
-PORT=3000
+## Project Status
 
-# Database
-DATABASE_URL=mysql://sirgs:sirgspassword@db:3306/sirgs_equipamentos
-```
-
-Notes
-- The compose file maps port 3000 -> 3000 and 8080 -> 80 for phpMyAdmin.
-- Prisma expects `DATABASE_URL` in the environment — the example above points the app to the `db` service inside compose.
-- If you already have a MySQL instance running, either change the ports or skip the `db` service.
+This API serves `fluxen--SIRGS-frontend`.
